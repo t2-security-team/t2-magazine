@@ -220,9 +220,38 @@ def is_valid_flight(val):
     """편명처럼 생긴 값만 True (예: KE036, OZ1153). 빈칸·합계 줄·'TOTAL' 등은 False"""
     return bool(FLIGHT_NO_RE.match(str(val).strip().upper())) if not pd.isna(val) else False
 
-def smart_read(file):
+def sheet_date_score(name, target_date_str):
+    """시트 이름이 저장할 날짜와 맞는 정도. 3: 월+일 일치, 2: 일만 일치, 0: 날짜 아님"""
+    s = str(name).strip()
+    if not target_date_str or s.lower().startswith("sheet"): return 0
+    y, m, d = (int(x) for x in target_date_str.split("-"))
+    nums = [int(x) for x in re.findall(r"\d+", s)]
+    if not nums: return 0
+    digits = re.sub(r"\D", "", s)
+    if digits in {f"{y}{m:02d}{d:02d}", f"{y % 100:02d}{m:02d}{d:02d}", f"{m:02d}{d:02d}", f"{m}{d:02d}"}: return 3
+    if len(nums) >= 2 and nums[-2] == m and nums[-1] == d: return 3
+    if len(nums) == 1 and nums[0] == d: return 2
+    return 0
+
+def pick_sheet(sheets, target_date_str, sheet_note):
+    """여러 시트 중 저장할 날짜 시트를 고름. 못 찾으면 맨 마지막 시트"""
+    names = list(sheets.keys())
+    if not names: return None
+    if len(names) == 1: return sheets[names[0]]
+    scores = [sheet_date_score(n, target_date_str) for n in names]
+    best = max(scores)
+    if best > 0:
+        name = [n for n, sc in zip(names, scores) if sc == best][-1]
+        sheet_note.append(f"{name} 시트")
+    else:
+        name = names[-1]
+        sheet_note.append(f"날짜 시트 없음 → {name} 시트")
+    return sheets[name]
+
+def smart_read(file, target_date_str=None, sheet_note=None):
     filename = file.name.lower()
     df = None
+    if sheet_note is None: sheet_note = []
     try:
         if filename.endswith('.csv'):
             encodings = ['utf-8', 'cp949', 'euc-kr', 'utf-16', 'utf-8-sig']
@@ -235,7 +264,7 @@ def smart_read(file):
         elif filename.endswith('.xls'):
             try:
                 file.seek(0)
-                df = pd.read_excel(file, engine='xlrd')
+                df = pick_sheet(pd.read_excel(file, engine='xlrd', sheet_name=None), target_date_str, sheet_note)
             except:
                 try:
                     file.seek(0)
@@ -251,11 +280,11 @@ def smart_read(file):
                 except: pass
         else:
             file.seek(0)
-            df = pd.read_excel(file, engine='openpyxl')
+            df = pick_sheet(pd.read_excel(file, engine='openpyxl', sheet_name=None), target_date_str, sheet_note)
     except:
         try:
             file.seek(0)
-            df = pd.read_excel(file)
+            df = pick_sheet(pd.read_excel(file, sheet_name=None), target_date_str, sheet_note)
         except: return None
         
     if df is None or df.empty: return None
@@ -830,13 +859,15 @@ with center:
             new_file_names = []
             for f in uploaded_pax_files:
                 if is_image_file(f): continue  # 사진은 아래에서 확인 표 값으로 저장
-                df = smart_read(f)
+                sheet_note = []
+                df = smart_read(f, target_date_str, sheet_note)
+                shown_name = f"{f.name} ({sheet_note[0]})" if sheet_note else f.name
                 if df is not None:
                     dl_df = parse_dl_pax(df)
                     if dl_df is not None:
                         p_temp.append(dl_df)
                         t_temp.append(safe_times(extract_dl_times, df, f.name))
-                        new_file_names.append(f.name)
+                        new_file_names.append(shown_name)
                     else:
                         f_c = find_col(df, ['FLT', '편명', 'FLIGHT'])
                         p_c = find_col(df, ['TS', 'PAX', '승객수', 'T/S', 'TTL', 'TOTAL'])
@@ -849,7 +880,7 @@ with center:
                             tmp = tmp[tmp['편명'].apply(is_valid_flight)]  # 엑셀 맨 아래 합계 줄 등 제외
                             p_temp.append(tmp)
                             t_temp.append(safe_times(extract_times, df, f.name))
-                            new_file_names.append(f.name)
+                            new_file_names.append(shown_name)
 
             # 📷 DL 사진: 매니저가 확인한 표 값(편명·환승객)을 저장
             for fname, clean in dl_photo_results.items():
