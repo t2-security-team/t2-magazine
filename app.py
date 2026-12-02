@@ -717,6 +717,9 @@ st.markdown("""
     .photo-bad { background:#fff1f2; border:1px solid #fda4af; border-radius:8px; padding:10px 14px; margin:4px 0 22px 0; font-size:14px; color:#9f1239; }
     .photo-bad ul { margin:6px 0 0 0; padding-left:20px; font-size:13px; }
     .hint { font-size:13px; color:#6b7280; margin:2px 0 26px 2px; line-height:1.5; }
+    .sheet-tip { font-size:13px; color:#6b7280; margin:-4px 0 18px 2px; line-height:1.5; }
+    .sheet-tip b { color:#1E3A8A; }
+    div[data-testid="stPopover"] { margin-top:20px; display:flex; justify-content:flex-end; }
     @media (max-width: 640px) { .st-cards { grid-template-columns:1fr; } }
     </style>
 """, unsafe_allow_html=True)
@@ -768,7 +771,22 @@ with center:
     is_upload_locked = False
 
     # 2. 파일 올리기
-    st.markdown("<div class='step-h'><span class='num'>2</span>승객수 파일 올리기<span class='sub'>.xls · .xlsx · .csv · DL 사진(.png .jpg) · 여러 개 가능</span></div>", unsafe_allow_html=True)
+    h2_col, info_col = st.columns([7, 1])
+    with h2_col:
+        st.markdown("<div class='step-h'><span class='num'>2</span>승객수 파일 올리기<span class='sub'>.xls · .xlsx · .csv · DL 사진(.png .jpg) · 여러 개 가능</span></div>", unsafe_allow_html=True)
+    with info_col:
+        with st.popover("ⓘ", help="시트가 여러 개인 파일 안내"):
+            st.markdown(
+                "#### 📄 델타 파일은 그대로 올리세요\n"
+                "**DL 도착편 환승객 현황** 파일에 날짜별 시트"
+                "(1201, 1202, 1203 …)가 여러 개 있어도 괜찮아요.\n\n"
+                f"사이트가 **{target_word}({target_label}) 날짜 시트만 자동으로 찾아서** 읽어요.\n\n"
+                "- 다른 날짜 시트를 지우거나 따로 저장하지 않아도 돼요.\n"
+                "- 올린 뒤 **③ 등록된 파일 확인**에서 `(1203(목) 시트)`처럼 "
+                "어떤 시트를 읽었는지 볼 수 있어요.\n"
+                "- `날짜 시트 없음`이라고 나오면 맨 마지막 시트를 읽은 거예요. "
+                "시트 이름에 날짜가 있는지 확인해 주세요."
+            )
     if is_today:
         st.markdown("<div class='lock-box'><div class='t'>🔒 오늘 데이터는 잠겨 있습니다</div><div class='s'>실시간 잡지에 표시 중인 데이터라, 올리거나 고치려면 관리자 비밀번호가 필요합니다.</div></div>", unsafe_allow_html=True)
         upload_pw = st.text_input("관리자 비밀번호", type="password", placeholder="비밀번호 4자리", key="upload_pw", label_visibility="collapsed")
@@ -786,6 +804,7 @@ with center:
         disabled=is_upload_locked,
         label_visibility="collapsed"
     )
+    st.markdown(f"<div class='sheet-tip'>💡 델타 파일은 시트가 여러 개여도 <b>{target_word} 날짜 시트만</b> 자동으로 읽어요.</div>", unsafe_allow_html=True)
 
     # 📷 DL 사진: 읽은 결과를 표로 보여주고, 매니저가 확인·수정 (검증 통과해야 저장 가능)
     dl_photo_results = {}
