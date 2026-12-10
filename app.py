@@ -40,10 +40,27 @@ def get_spreadsheet():
     client = get_gspread_client()
     return client.open(SHEET_NAME)
 
+# 시트를 지우지 않고 A1부터 새 내용으로 한 번에 덮어씀. 예전 내용이 더 길거나 넓으면 남는 칸은 빈칸으로 함께 덮음.
+# 덮어쓰기는 요청 한 번이라, 실패하면 예전 내용이 그대로 남고 시트가 비는 순간이 없음.
+def overwrite_sheet(sheet, values, old_rows, old_cols):
+    rows = max(len(values), old_rows)
+    cols = max(max((len(r) for r in values), default=0), old_cols, 1)
+    padded = [list(r) + [""] * (cols - len(r)) for r in values]
+    padded += [[""] * cols for _ in range(rows - len(padded))]
+    if rows > sheet.row_count:
+        sheet.add_rows(rows - sheet.row_count)
+    if cols > sheet.col_count:
+        sheet.add_cols(cols - sheet.col_count)
+    sheet.update(range_name="A1", values=padded)
+
+def table_size(data):
+    return len(data), max((len(r) for r in data), default=0)
+
 # ⭐ [핵심 1] 꼬리표(날짜) 달고 데이터 저장 + 과거 데이터 자동 청소
 def update_pax_data(new_df, target_date_str):
     new_df['조회일자'] = target_date_str
     spreadsheet = get_spreadsheet()
+    data = []
     try:
         sheet = spreadsheet.worksheet("pax_data")
         data = sheet.get_all_values()
@@ -53,7 +70,7 @@ def update_pax_data(new_df, target_date_str):
                 existing_df['조회일자'] = today_date_str
         else:
             existing_df = pd.DataFrame(columns=['조회일자', '편명', '승객수', '출발지'])
-    except:
+    except gspread.exceptions.WorksheetNotFound:
         sheet = spreadsheet.add_worksheet(title="pax_data", rows=1000, cols=20)
         existing_df = pd.DataFrame(columns=['조회일자', '편명', '승객수', '출발지'])
 
@@ -61,9 +78,8 @@ def update_pax_data(new_df, target_date_str):
     combined = combined[combined['조회일자'] >= today_date_str]
     combined.drop_duplicates(subset=['조회일자', '편명'], keep='last', inplace=True)
 
-    sheet.clear()
     data_to_save = [combined.columns.values.tolist()] + combined.fillna("").astype(str).values.tolist()
-    sheet.update(range_name="A1", values=data_to_save)
+    overwrite_sheet(sheet, data_to_save, *table_size(data))
     load_pax_data.clear()
     return True
 
@@ -71,6 +87,7 @@ def update_pax_data(new_df, target_date_str):
 def update_file_list(new_files, target_date_str):
     new_df = pd.DataFrame({'조회일자': [target_date_str]*len(new_files), '파일명': new_files})
     spreadsheet = get_spreadsheet()
+    data = []
     try:
         sheet = spreadsheet.worksheet("file_list")
         data = sheet.get_all_values()
@@ -80,7 +97,7 @@ def update_file_list(new_files, target_date_str):
                 existing_df['조회일자'] = today_date_str
         else:
             existing_df = pd.DataFrame(columns=['조회일자', '파일명'])
-    except:
+    except gspread.exceptions.WorksheetNotFound:
         sheet = spreadsheet.add_worksheet(title="file_list", rows=100, cols=5)
         existing_df = pd.DataFrame(columns=['조회일자', '파일명'])
 
@@ -88,9 +105,8 @@ def update_file_list(new_files, target_date_str):
     combined = combined[combined['조회일자'] >= today_date_str]
     combined.drop_duplicates(subset=['조회일자', '파일명'], keep='last', inplace=True)
 
-    sheet.clear()
     data_to_save = [combined.columns.values.tolist()] + combined.fillna("").astype(str).values.tolist()
-    sheet.update(range_name="A1", values=data_to_save)
+    overwrite_sheet(sheet, data_to_save, *table_size(data))
     load_file_list.clear()
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
@@ -134,8 +150,7 @@ def clear_date_data(target_date_str):
                 df = pd.DataFrame(data[1:], columns=data[0])
                 if '조회일자' not in df.columns: df['조회일자'] = today_date_str
                 df = df[(df['조회일자'] != target_date_str) & (df['조회일자'] >= today_date_str)]
-                sheet.clear()
-                sheet.update(range_name="A1", values=[df.columns.values.tolist()] + df.fillna("").astype(str).values.tolist())
+                overwrite_sheet(sheet, [df.columns.values.tolist()] + df.fillna("").astype(str).values.tolist(), *table_size(data))
         except gspread.exceptions.WorksheetNotFound:
             pass  # 탭이 없으면 지울 것도 없음
         except Exception:
@@ -335,6 +350,7 @@ def update_pax_time(time_frames, target_date_str):
         new_df['조회일자'] = target_date_str
         new_df = new_df[PAX_TIME_COLS]
         spreadsheet = get_spreadsheet()
+        data = []
         try:
             sheet = spreadsheet.worksheet("pax_time")
             data = sheet.get_all_values()
@@ -347,8 +363,7 @@ def update_pax_time(time_frames, target_date_str):
         combined = pd.concat([existing_df[PAX_TIME_COLS], new_df], ignore_index=True)
         combined = combined[combined['조회일자'] >= today_date_str]
         combined.drop_duplicates(subset=['조회일자', '편명'], keep='last', inplace=True)
-        sheet.clear()
-        sheet.update(range_name="A1", values=[PAX_TIME_COLS] + combined.fillna("").astype(str).values.tolist())
+        overwrite_sheet(sheet, [PAX_TIME_COLS] + combined.fillna("").astype(str).values.tolist(), *table_size(data))
     except Exception:
         pass
 
@@ -772,6 +787,8 @@ with center:
         head = (f"아래 파일은 읽지 못해 {html.escape(unread_info['label'])} 데이터에 들어가지 않았습니다. 나머지 파일은 저장됐습니다."
                 if unread_info["saved"] else "아래 파일을 읽지 못해 아무것도 저장되지 않았습니다.")
         st.markdown(f"<div class='photo-bad'>⚠ <b>{head}</b><ul>{items}</ul>파일을 확인한 뒤 다시 올려 주세요.</div>", unsafe_allow_html=True)
+    if st.session_state.pop("list_fail", False):
+        st.markdown("<div class='photo-bad'>⚠ 승객수는 저장됐지만, ③ 등록 파일 목록에 파일 이름을 적지 못했습니다. 실시간 잡지 승객수에는 문제가 없습니다.</div>", unsafe_allow_html=True)
 
     if save_clicked and uploaded_pax_files and not is_upload_locked and not photo_problem:
         with st.spinner(f"📤 파일을 처리하고 저장하는 중..."):
@@ -820,22 +837,36 @@ with center:
                     new_file_names.append(fname)
 
             upload_ok = False
+            save_failed = False
+            list_failed = False
             if p_temp:
                 combined_df = pd.concat(p_temp).drop_duplicates('편명')
-                upload_ok = update_pax_data(combined_df, target_date_str)
+                try:
+                    upload_ok = update_pax_data(combined_df, target_date_str)
+                except Exception:
+                    save_failed = True
                 if upload_ok:
-                    update_file_list(new_file_names, target_date_str)
+                    try:
+                        update_file_list(new_file_names, target_date_str)
+                    except Exception:
+                        list_failed = True
                     update_pax_time(t_temp, target_date_str)
 
-        if upload_ok:
-            done = f"{target_word}({target_label}) 데이터 저장 완료!"
-            st.session_state["toast_msg"] = done + (f" 단, 읽지 못한 파일 {len(unread_files)}개가 있습니다." if unread_files else "")
-        elif not p_temp:
-            st.session_state["toast_msg"] = "⚠ 인식 가능한 데이터를 찾지 못했습니다."
-        if unread_files:
-            st.session_state["unread_files"] = {"saved": bool(upload_ok), "label": f"{target_word}({target_label})", "files": unread_files}
-        st.session_state["reset_to_tomorrow"] = True
-        st.rerun()
+        if save_failed:
+            # 올린 파일과 날짜 선택은 그대로 두어 바로 다시 누를 수 있게 함
+            st.error("⚠ 구글 시트 연결 문제로 저장하지 못했습니다. 기존 자료는 그대로 있습니다. 잠시 후 저장 버튼을 다시 눌러 주세요.")
+        else:
+            if list_failed:
+                st.session_state["list_fail"] = True
+            if upload_ok:
+                done = f"{target_word}({target_label}) 데이터 저장 완료!"
+                st.session_state["toast_msg"] = done + (f" 단, 읽지 못한 파일 {len(unread_files)}개가 있습니다." if unread_files else "")
+            elif not p_temp:
+                st.session_state["toast_msg"] = "⚠ 인식 가능한 데이터를 찾지 못했습니다."
+            if unread_files:
+                st.session_state["unread_files"] = {"saved": bool(upload_ok), "label": f"{target_word}({target_label})", "files": unread_files}
+            st.session_state["reset_to_tomorrow"] = True
+            st.rerun()
 
     # 3. 등록된 파일 확인
     st.markdown("<div class='step-h'><span class='num'>3</span>등록된 파일 확인</div>", unsafe_allow_html=True)
