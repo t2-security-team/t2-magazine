@@ -765,17 +765,28 @@ with center:
         disabled=(not uploaded_pax_files) or is_upload_locked or photo_problem
     )
 
+    # 방금 저장할 때 읽지 못한 파일이 있었으면, 다시 올릴 수 있게 저장 버튼 아래에 남겨 둠
+    unread_info = st.session_state.pop("unread_files", None)
+    if unread_info:
+        items = "".join([f"<li><b>{html.escape(str(n))}</b> — {html.escape(r)}</li>" for n, r in unread_info["files"]])
+        head = (f"아래 파일은 읽지 못해 {html.escape(unread_info['label'])} 데이터에 들어가지 않았습니다. 나머지 파일은 저장됐습니다."
+                if unread_info["saved"] else "아래 파일을 읽지 못해 아무것도 저장되지 않았습니다.")
+        st.markdown(f"<div class='photo-bad'>⚠ <b>{head}</b><ul>{items}</ul>파일을 확인한 뒤 다시 올려 주세요.</div>", unsafe_allow_html=True)
+
     if save_clicked and uploaded_pax_files and not is_upload_locked and not photo_problem:
         with st.spinner(f"📤 파일을 처리하고 저장하는 중..."):
             p_temp = []
             t_temp = []
             new_file_names = []
+            unread_files = []  # 올렸지만 승객수를 읽지 못한 파일 (이름, 이유)
             for f in uploaded_pax_files:
                 if is_image_file(f): continue  # 사진은 아래에서 확인 표 값으로 저장
                 sheet_note = []
                 df = smart_read(f, target_date_str, sheet_note)
                 shown_name = f"{f.name} ({sheet_note[0]})" if sheet_note else f.name
-                if df is not None:
+                if df is None:
+                    unread_files.append((f.name, "파일을 열 수 없거나 내용이 비어 있음"))
+                else:
                     dl_df = parse_dl_pax(df)
                     if dl_df is not None:
                         p_temp.append(dl_df)
@@ -791,9 +802,14 @@ with center:
                             tmp.columns = ['편명', '승객수', '출발지'] if r_c else ['편명', '승객수']
                             tmp['편명'] = tmp['편명'].apply(clean_pax_flight_no)
                             tmp = tmp[tmp['편명'].apply(is_valid_flight)]  # 엑셀 맨 아래 합계 줄 등 제외
-                            p_temp.append(tmp)
-                            t_temp.append(safe_times(extract_times, df, f.name))
-                            new_file_names.append(shown_name)
+                            if tmp.empty:
+                                unread_files.append((shown_name, "편명 칸에 편명(예: KE036)이 하나도 없음"))
+                            else:
+                                p_temp.append(tmp)
+                                t_temp.append(safe_times(extract_times, df, f.name))
+                                new_file_names.append(shown_name)
+                        else:
+                            unread_files.append((shown_name, "편명·승객수 칸을 찾지 못함"))
 
             # 📷 DL 사진: 매니저가 확인한 표 값(편명·환승객)을 저장
             for fname, clean in dl_photo_results.items():
@@ -812,9 +828,12 @@ with center:
                     update_pax_time(t_temp, target_date_str)
 
         if upload_ok:
-            st.session_state["toast_msg"] = f"{target_word}({target_label}) 데이터 저장 완료!"
+            done = f"{target_word}({target_label}) 데이터 저장 완료!"
+            st.session_state["toast_msg"] = done + (f" 단, 읽지 못한 파일 {len(unread_files)}개가 있습니다." if unread_files else "")
         elif not p_temp:
             st.session_state["toast_msg"] = "⚠ 인식 가능한 데이터를 찾지 못했습니다."
+        if unread_files:
+            st.session_state["unread_files"] = {"saved": bool(upload_ok), "label": f"{target_word}({target_label})", "files": unread_files}
         st.session_state["reset_to_tomorrow"] = True
         st.rerun()
 
