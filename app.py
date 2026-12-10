@@ -22,6 +22,9 @@ SHEET_NAME = "보안검색_데이터_공유"
 # 🔑 관리자 비밀번호 (오늘 데이터 올리기/비우기에 사용, 현재는 "0000")
 ADMIN_PW = "0000"
 
+# 비우기가 실패했을 때 보여 줄 안내
+CLEAR_FAIL_MSG = "⚠ 구글 시트 연결 문제로 데이터를 다 비우지 못했습니다. 잠시 후 다시 눌러 주세요. 계속 안 되면 새로고침 후 다시 해 주세요."
+
 @st.cache_resource(show_spinner=False)
 def get_gspread_client():
     creds_dict = dict(st.secrets["gcp"])
@@ -116,33 +119,31 @@ def load_pax_data():
     except: pass
     return pd.DataFrame()
 
-# ⭐ 특정 날짜 데이터 비우기 (강제 비우기)
+# ⭐ 특정 날짜 데이터 비우기 (강제 비우기) — 성공하면 True, 구글 시트 작업이 실패하면 False
 def clear_date_data(target_date_str):
-    spreadsheet = get_spreadsheet()
+    ok = True
     try:
-        sheet = spreadsheet.worksheet("pax_data")
-        data = sheet.get_all_values()
-        if len(data) > 1:
-            df = pd.DataFrame(data[1:], columns=data[0])
-            if '조회일자' not in df.columns: df['조회일자'] = today_date_str
-            df = df[(df['조회일자'] != target_date_str) & (df['조회일자'] >= today_date_str)]
-            sheet.clear()
-            sheet.update(range_name="A1", values=[df.columns.values.tolist()] + df.fillna("").astype(str).values.tolist())
-    except: pass
-
-    try:
-        sheet = spreadsheet.worksheet("file_list")
-        data = sheet.get_all_values()
-        if len(data) > 1:
-            df = pd.DataFrame(data[1:], columns=data[0])
-            if '조회일자' not in df.columns: df['조회일자'] = today_date_str
-            df = df[(df['조회일자'] != target_date_str) & (df['조회일자'] >= today_date_str)]
-            sheet.clear()
-            sheet.update(range_name="A1", values=[df.columns.values.tolist()] + df.fillna("").astype(str).values.tolist())
-    except: pass
+        spreadsheet = get_spreadsheet()
+    except Exception:
+        return False
+    for tab in ("pax_data", "file_list"):
+        try:
+            sheet = spreadsheet.worksheet(tab)
+            data = sheet.get_all_values()
+            if len(data) > 1:
+                df = pd.DataFrame(data[1:], columns=data[0])
+                if '조회일자' not in df.columns: df['조회일자'] = today_date_str
+                df = df[(df['조회일자'] != target_date_str) & (df['조회일자'] >= today_date_str)]
+                sheet.clear()
+                sheet.update(range_name="A1", values=[df.columns.values.tolist()] + df.fillna("").astype(str).values.tolist())
+        except gspread.exceptions.WorksheetNotFound:
+            pass  # 탭이 없으면 지울 것도 없음
+        except Exception:
+            ok = False
 
     load_pax_data.clear()
     load_file_list.clear()
+    return ok
 
 # 저장·비우기를 하고 나면 날짜 선택을 항상 '내일'로 되돌리고, 비밀번호 칸과 올린 파일 목록도 비움
 if st.session_state.pop("reset_to_tomorrow", False):
@@ -835,18 +836,22 @@ with center:
 
                 if admin_pw == ADMIN_PW:
                     if st.button("🗑 강제 비우기 실행", use_container_width=True, type="primary"):
-                        clear_date_data(target_date_str)
-                        st.session_state["toast_msg"] = "오늘 데이터를 강제로 비웠습니다."
-                        st.session_state["reset_to_tomorrow"] = True
-                        st.rerun()
+                        if clear_date_data(target_date_str):
+                            st.session_state["toast_msg"] = "오늘 데이터를 강제로 비웠습니다."
+                            st.session_state["reset_to_tomorrow"] = True
+                            st.rerun()
+                        else:
+                            st.error(CLEAR_FAIL_MSG)
                 elif admin_pw != "":
                     st.error("비밀번호가 일치하지 않습니다.")
         else:
             if st.button(f"🗑 내일({target_label}) 데이터 비우기", use_container_width=True):
-                clear_date_data(target_date_str)
-                st.session_state["toast_msg"] = "데이터를 모두 비웠습니다."
-                st.session_state["reset_to_tomorrow"] = True
-                st.rerun()
+                if clear_date_data(target_date_str):
+                    st.session_state["toast_msg"] = "데이터를 모두 비웠습니다."
+                    st.session_state["reset_to_tomorrow"] = True
+                    st.rerun()
+                else:
+                    st.error(CLEAR_FAIL_MSG)
     else:
         st.markdown(f"<div class='reg-box'><div class='h'>📂 {target_word} {target_label} 등록 파일</div><div class='none'>아직 등록된 파일이 없습니다.</div></div>", unsafe_allow_html=True)
 
