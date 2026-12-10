@@ -19,7 +19,7 @@ tomorrow_date_str = (now_kst_time + timedelta(days=1)).strftime("%Y-%m-%d")
 
 SHEET_NAME = "보안검색_데이터_공유" 
 
-# 🔑 관리자 비밀번호 (오늘 데이터 올리기에 사용, 현재는 "0000")
+# 🔑 관리자 비밀번호 (오늘 데이터 올리기/비우기에 사용, 현재는 "0000")
 ADMIN_PW = "0000"
 
 # 비우기가 실패했을 때 보여 줄 안내
@@ -160,28 +160,9 @@ def clear_date_data(target_date_str):
     load_file_list.clear()
     return ok
 
-# 오늘 데이터 비우기 확인창: 실시간 잡지에 나오는 자료라 한 번 더 확인받고 지움
-@st.dialog("오늘 데이터 비우기")
-def confirm_clear_today(date_str, label):
-    st.markdown(f"지금 **실시간 잡지에 나오고 있는 오늘({label}) 승객수**가 모두 지워집니다.")
-    st.markdown("내일 자료를 올리려는 거라면 **취소**를 누르고, 위 ①에서 **내일**을 골라 올려 주세요.")
-    st.markdown("정말 지울까요?")
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button("취소", use_container_width=True):
-            st.rerun()
-    with c2:
-        if st.button("🗑 지우기", type="primary", use_container_width=True):
-            if clear_date_data(date_str):
-                st.session_state["toast_msg"] = "오늘 데이터를 강제로 비웠습니다."
-                st.session_state["reset_to_tomorrow"] = True
-                st.rerun()
-            else:
-                st.error(CLEAR_FAIL_MSG)
-
 # 저장·비우기를 하고 나면 날짜 선택을 항상 '내일'로 되돌리고, 비밀번호 칸과 올린 파일 목록도 비움
 if st.session_state.pop("reset_to_tomorrow", False):
-    for _k in ("upload_target", "upload_pw"):
+    for _k in ("upload_target", "upload_pw", "clear_pw"):
         st.session_state.pop(_k, None)
     st.session_state["uploader_ver"] = st.session_state.get("uploader_ver", 0) + 1
 
@@ -896,12 +877,23 @@ with center:
             file_lines = "<div class='f'>• 데이터 적용 완료</div>"
         st.markdown(f"<div class='reg-box'><div class='h'>📂 {target_word} {target_label} 등록 파일</div>{file_lines}</div>", unsafe_allow_html=True)
 
-        # 오늘 데이터는 실시간 잡지에 표시 중이므로 확인창에서 한 번 더 확인, 내일 데이터는 바로 비우기
+        # 오늘 데이터는 실시간 잡지에 표시 중이므로 비밀번호 잠금, 내일 데이터는 바로 비우기
         if is_today:
-            with st.expander("🚨 오늘 데이터 강제 비우기"):
+            with st.expander("🚨 오늘 데이터 강제 비우기 (관리자용)"):
                 st.markdown("<span style='font-size:12px; color:gray;'>실시간 잡지 표출에 문제가 생길 수 있으므로 가급적 지우지 마세요.</span>", unsafe_allow_html=True)
-                if st.button("🗑 오늘 데이터 비우기…", use_container_width=True, type="primary"):
-                    confirm_clear_today(target_date_str, target_label)
+
+                admin_pw = st.text_input("비밀번호 입력", type="password", placeholder="비밀번호 4자리", key="clear_pw")
+
+                if admin_pw == ADMIN_PW:
+                    if st.button("🗑 강제 비우기 실행", use_container_width=True, type="primary"):
+                        if clear_date_data(target_date_str):
+                            st.session_state["toast_msg"] = "오늘 데이터를 강제로 비웠습니다."
+                            st.session_state["reset_to_tomorrow"] = True
+                            st.rerun()
+                        else:
+                            st.error(CLEAR_FAIL_MSG)
+                elif admin_pw != "":
+                    st.error("비밀번호가 일치하지 않습니다.")
         else:
             if st.button(f"🗑 내일({target_label}) 데이터 비우기", use_container_width=True):
                 if clear_date_data(target_date_str):
