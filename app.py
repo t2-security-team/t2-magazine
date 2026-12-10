@@ -154,7 +154,7 @@ if "toast_msg" in st.session_state:
     st.toast(st.session_state["toast_msg"], icon="✅")
     del st.session_state["toast_msg"]
      
-# --- [디자인 및 PDF 압축 CSS] ---
+# --- [화면 기본 CSS] ---
 st.markdown("""
     <style>
     /* 상단 Fork 버튼과 GitHub 고양이 아이콘 숨김 */
@@ -166,37 +166,6 @@ st.markdown("""
     div[data-testid="stVerticalBlock"] { gap: 0px !important; }
     .element-container { margin-bottom: 0px !important; }
     iframe { margin-bottom: 0px !important; min-height: 45px !important; }
-    
-    .file-box { background-color:#f0f7ff; padding:15px; border-radius:5px; margin-bottom:15px; border: 1px solid #3b82f6; display: block; overflow: visible; }
-    .file-item { font-size:13px; margin: 0 0 6px 10px !important; line-height: 1.5 !important; color: #1f2937; font-weight: normal; word-break: break-all; }
-    .file-box-title { font-size:14px; font-weight:bold; color:#1E3A8A; margin: 0 0 10px 0 !important; line-height: 1.4 !important; }
-    
-    .merged-table { width: 100%; border-collapse: collapse; text-align: center; font-family: sans-serif; margin-bottom: 0px !important; }
-    .merged-table tr { border: none !important; } 
-    .merged-table th { background-color: #f8f9fa !important; border: 1px solid #dee2e6 !important; padding: 4px; font-weight: bold; }
-    .merged-table td { border: 1px solid #dee2e6 !important; padding: 3px; vertical-align: middle; font-weight: bold !important; }
-    
-    .sum-cell { font-weight: bold; color: #1E3A8A; vertical-align: middle !important; }
-    
-    .total-banner { background-color: #f0f7ff !important; padding: 4px 8px !important; border-radius: 8px; text-align: center; border: 1px solid #3b82f6; margin-bottom: 2px; margin-top: 2px; }
-    .carrier-banner { background-color: #ffffff !important; padding: 4px; border-radius: 8px; text-align: center; border: 1px solid #3b82f6; margin-bottom: 4px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap; }
-    .carrier-item { font-size: 14px; font-weight: bold; }
-    .print-row { display: flex; flex-direction: row; gap: 15px; width: 100%; }
-    .print-col { flex: 1; min-width: 0; margin-bottom: 0px !important; }
-    
-    @media print {
-        .no-print, header, footer, [data-testid="stSidebar"], [data-testid="stHeader"], [data-testid="stToolbar"], iframe, [data-testid="stHtml"] { display: none !important; }
-        html, body { height: auto !important; min-height: auto !important; padding-bottom: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; }
-        .appview-container, .main, .block-container, .element-container { padding-top: 0 !important; margin-top: 0 !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }
-        div[data-testid="stVerticalBlock"] { gap: 0 !important; }
-        body { zoom: 75%; }
-        .print-row { display: flex !important; flex-direction: row !important; }
-        table { page-break-inside: auto; margin-bottom: 0px !important; }
-        tr { page-break-inside: avoid; page-break-after: auto; }
-        thead { display: table-header-group; }
-        @page { size: A4; margin-top: 12mm !important; margin-bottom: 12mm !important; margin-left: 10mm !important; margin-right: 10mm !important; }
-        @page :first { margin-top: 0mm !important; }
-    }
     </style>
 """, unsafe_allow_html=True)
      
@@ -580,82 +549,6 @@ def find_col(df, keywords):
         for key in keywords:
             if key.upper() in clean_col: return col
     return None
-     
-def format_route(val, option):
-    if pd.isna(val): return ""
-    val = str(val).strip()
-    val = re.sub(r'\([가-힣\s]+\)', '', val).strip()
-    match = re.search(r'(.*?)\s*\(([A-Za-z0-9]+)\)', val)
-    
-    if match:
-        city = match.group(1).split('/')[0].strip() 
-        code = match.group(2).strip().upper()       
-        if code == "HND": city = "하네다"
-        elif code == "NRT": city = "나리타"
-            
-        if option == "한글 (도시명)": return city
-        elif option == "영어 (쓰리코드)": return code
-        else: return f"{city}({code})"
-            
-    if '/' in val: val = val.split('/')[0].strip()
-        
-    val_upper = val.upper()
-    if val_upper == "HND" or "HND" in val_upper:
-        if option == "한글 (도시명)": return "하네다"
-        elif option == "영어 (쓰리코드)": return "HND"
-        else: return "하네다(HND)"
-    elif val_upper == "NRT" or "NRT" in val_upper:
-        if option == "한글 (도시명)": return "나리타"
-        elif option == "영어 (쓰리코드)": return "NRT"
-        else: return "나리타(NRT)"
-        
-    return val
-     
-def generate_table_html(df, title, count, color, opt_airline, opt_peak, font_size):
-    display_title = f"{title} ({count:,}명)"
-    html = f"<div class='print-col'><h3 style='text-align:center; color:{color}; font-size:16px; margin-top:2px; margin-bottom:5px;'>{display_title}</h3>"
-    if df.empty: return html + "<div style='text-align:center; padding:20px; border:1px solid #ddd;'>데이터 없음</div></div>"
-    
-    df = df.sort_values('시간').reset_index(drop=True)
-    
-    html += f'<table class="merged-table" style="font-size: {font_size}px !important;"><thead><tr>'
-    html += f'<th style="width:14%; font-size:{font_size}px !important;">예상시간</th>'
-    html += f'<th style="width:12%; font-size:{font_size}px !important;">시간</th>'
-    html += f'<th style="width:14%; font-size:{font_size}px !important;">편명</th>'
-    html += f'<th style="font-size:{font_size}px !important;">출발지</th>'
-    html += f'<th style="width:11%; font-size:{font_size}px !important;">게이트</th>'
-    html += f'<th style="width:11%; font-size:{font_size}px !important;">승객</th>'
-    html += f'<th style="width:11%; font-size:{font_size}px !important;">합계</th>'
-    html += f'</tr></thead><tbody>'
-    
-    df['hour_val'] = df['시간'].astype(str).str.extract(r'(\d+)').fillna(0).astype(int)
-    hour_counts = df['hour_val'].value_counts().sort_index()
-    hour_sums = df.groupby('hour_val')['p_val'].sum()
-    processed_hours = set()
-    
-    for i, row in df.iterrows():
-        current_h = row['hour_val']
-        flt = str(row['편명']).upper()
-        row_style_css = ""
-        
-        if opt_airline:
-            if flt.startswith("DL"): row_style_css = "background-color: #E3F2FD;" 
-            elif flt.startswith("OZ"): row_style_css = "background-color: #FDF4F7;" 
-        elif opt_peak:
-            if current_h == 16: row_style_css = "background-color: #F4FAFD;" 
-            elif current_h == 17: row_style_css = "background-color: #FFFDF0;" 
-            elif current_h == 18: row_style_css = "background-color: #FFF5F8;" 
-        td_style = f' style="{row_style_css} font-size: {font_size}px !important; font-weight: bold !important;"'
-        
-        html += f'<tr>'
-        html += f'<td{td_style}></td><td{td_style}>{row["시간"]}</td><td{td_style}>{row["편명"]}</td><td{td_style}>{row.get("출발지", "")}</td><td{td_style}>{row["게이트"]}</td><td{td_style}>{row["p_display"]}</td>'
-        
-        if current_h not in processed_hours:
-            sum_font = font_size + 1
-            html += f'<td rowspan="{hour_counts[current_h]}" class="sum-cell" style="background-color: #ffffff !important; font-size: {sum_font}px !important; font-weight: bold !important;"><div style="position: relative; z-index: 10;">{hour_sums[current_h]:,}</div></td>'
-            processed_hours.add(current_h)
-        html += '</tr>'
-    return html + '</tbody></table></div>'
      
 # --- [날짜별 등록 현황] ---
 full_files_df = load_file_list()
