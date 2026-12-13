@@ -160,6 +160,97 @@ def clear_date_data(target_date_str):
     load_file_list.clear()
     return ok
 
+# --- [파일 이름 날짜 확인] ---
+# 파일 이름에서 날짜를 읽어 저장하려는 날짜와 다르면 저장 전에 확인창을 띄움.
+# 이름에 '익일'이 있으면 이름 날짜 다음 날 자료(예: 대한항공 익일 환승객수 [11DEC26] → 12일 자료).
+# 이름에 달만 있으면 달만 비교(예: DL 도착편 환승객 현황 (2026.12)), 날짜가 없으면 확인하지 않음.
+NAME_MONTHS = {m: i + 1 for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"])}
+
+def _near_year(month, day, ref):
+    # 연도가 없는 날짜는 기준 날짜와 가장 가까운 해로 봄 (12월↔1월 넘어갈 때 대비)
+    best = None
+    for y in (ref.year - 1, ref.year, ref.year + 1):
+        try:
+            d = datetime(y, month, day).date()
+        except ValueError:
+            continue
+        if best is None or abs((d - ref).days) < abs((best - ref).days):
+            best = d
+    return best
+
+def _make_date(y, mo, d):
+    try:
+        return datetime(y, mo, d).date()
+    except ValueError:
+        return None
+
+def name_date(name, ref):
+    """파일 이름 속 날짜: ('day', date) / ('month', (년, 월)) / None"""
+    s = str(name).rsplit(".", 1)[0].upper()
+    m = re.search(r'(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)', s)
+    if m:
+        d = _make_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if d: return ("day", d)
+    m = re.search(r'(?<!\d)(\d{1,2})\s*(' + "|".join(NAME_MONTHS) + r')[A-Z]*\s*(\d{4}|\d{2})?(?!\d)', s)
+    if m:
+        day, mon = int(m.group(1)), NAME_MONTHS[m.group(2)]
+        if m.group(3):
+            y = int(m.group(3)); y = y + 2000 if y < 100 else y
+            d = _make_date(y, mon, day)
+        else:
+            d = _near_year(mon, day, ref)
+        if d: return ("day", d)
+    m = re.search(r'(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)', s)
+    if m:
+        d = _make_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if d: return ("day", d)
+    m = re.search(r'(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)', s)
+    if m and abs(2000 + int(m.group(1)) - ref.year) <= 1:
+        d = _make_date(2000 + int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if d: return ("day", d)
+    m = re.search(r'(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일', s)
+    if m:
+        d = _near_year(int(m.group(1)), int(m.group(2)), ref)
+        if d: return ("day", d)
+    m = re.search(r'(20\d{2})\s*[.\-/년]\s*(\d{1,2})(?!\d)', s)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return ("month", (int(m.group(1)), int(m.group(2))))
+    return None
+
+def file_date_problem(name, target_date_str):
+    """저장 날짜와 안 맞으면 '12월 11일 자료' 같은 설명, 맞거나 날짜가 없으면 None"""
+    target = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+    found = name_date(name, target)
+    if not found:
+        return None
+    is_next_day = "익일" in str(name)
+    if found[0] == "day":
+        data_day = found[1] + timedelta(days=1) if is_next_day else found[1]
+        if data_day == target:
+            return None
+        return f"{data_day.month}월 {data_day.day}일 자료로 보여요" + (" (익일 파일)" if is_next_day else "")
+    y, mo = found[1]
+    ok_months = {(target.year, target.month)}
+    if is_next_day:
+        prev = target - timedelta(days=1); ok_months.add((prev.year, prev.month))
+    if (y, mo) in ok_months:
+        return None
+    return f"{y}년 {mo}월 자료로 보여요"
+
+@st.dialog("파일 날짜를 확인해 주세요")
+def confirm_file_dates(items, word_label, sig):
+    rows = "".join([f"<li><b>{html.escape(str(n))}</b> → {html.escape(d)}</li>" for n, d in items])
+    st.markdown(f"지금 저장하려는 날짜는 <b>{html.escape(word_label)}</b>인데, 아래 파일은 다른 날짜 자료로 보여요.<ul>{rows}</ul>{html.escape(word_label)} 파일이 맞나요?", unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("취소", use_container_width=True):
+            st.rerun()
+    with c2:
+        if st.button("그래도 저장", type="primary", use_container_width=True):
+            st.session_state["force_save"] = True
+            st.session_state["date_ok_sig"] = sig
+            st.rerun()
+
 # 저장·비우기를 하고 나면 날짜 선택을 항상 '내일'로 되돌리고, 비밀번호 칸과 올린 파일 목록도 비움
 if st.session_state.pop("reset_to_tomorrow", False):
     for _k in ("upload_target", "upload_pw", "clear_pw"):
@@ -790,7 +881,25 @@ with center:
     if st.session_state.pop("list_fail", False):
         st.markdown("<div class='photo-bad'>⚠ 승객수는 저장됐지만, ③ 등록 파일 목록에 파일 이름을 적지 못했습니다. 실시간 잡지 승객수에는 문제가 없습니다.</div>", unsafe_allow_html=True)
 
-    if save_clicked and uploaded_pax_files and not is_upload_locked and not photo_problem:
+    # 저장 버튼을 누르면 파일 이름 날짜부터 확인. 다르면 확인창을 띄우고, '그래도 저장'을 누르면 그때 저장
+    files_sig = (target_date_str, tuple(sorted(f.name for f in (uploaded_pax_files or []))))
+    confirmed = st.session_state.pop("force_save", False) and st.session_state.pop("date_ok_sig", None) == files_sig
+    can_save = bool(uploaded_pax_files) and not is_upload_locked and not photo_problem
+    do_save = can_save and confirmed
+    if save_clicked and can_save and not confirmed:
+        date_issues = []
+        for f in uploaded_pax_files:
+            if is_image_file(f):
+                continue  # 사진 이름(찍은 날짜 등)은 확인하지 않음
+            prob = file_date_problem(f.name, target_date_str)
+            if prob:
+                date_issues.append((f.name, prob))
+        if date_issues:
+            confirm_file_dates(date_issues, f"{target_word}({target_label})", files_sig)
+        else:
+            do_save = True
+
+    if do_save:
         with st.spinner(f"📤 파일을 처리하고 저장하는 중..."):
             p_temp = []
             t_temp = []
